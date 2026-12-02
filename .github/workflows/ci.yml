@@ -13,6 +13,99 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decides which of the jobs below a change can affect, with the shared changes
+  # action (uxfront-com/.github, README "Changes action"). Each step lists, one
+  # glob per line, every file that can change its job's result, and gives
+  # `false` when the change touches none of them. The action also skips the
+  # Version Packages pull request and its merge, runs every job on any other
+  # event than a pull request or a push, and gives `true` on any error. Each
+  # gated job also runs when this job fails, so an error never skips a check.
+  #
+  # - `cli` gates `test`: the CLI's sources and tests, the root configs, the
+  #   lockfile and workspace, and the Node line.
+  # - `lint` gates `lint`: every file type oxfmt or oxlint reads, anywhere.
+  # - `docs` gates `docs`: apps/docs, the CLI sources its tests import, and the
+  #   install inputs.
+  #
+  # The lists are allow-lists, so a new top-level source directory goes in each
+  # list it affects. Every list holds this file, so a change to a gate tests
+  # itself.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.cli.outputs.source }}
+      lint: ${{ steps.lint.outputs.source }}
+      docs: ${{ steps.docs.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the action compares two commits.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: "Changes: test"
+        id: cli
+        uses: uxfront-com/.github/.github/actions/changes@3e78f1f7d85d696f051a5deb47aa0438f6c7fe6e # main
+        with:
+          paths: |
+            src/**
+            bin/**
+            test/**
+            *.json
+            *.ts
+            *.mts
+            *.js
+            *.mjs
+            *.yaml
+            .node-version
+            .npmrc
+            apps/docs/package.json
+            .github/workflows/ci.yml
+
+      - name: "Changes: lint"
+        id: lint
+        uses: uxfront-com/.github/.github/actions/changes@3e78f1f7d85d696f051a5deb47aa0438f6c7fe6e # main
+        with:
+          paths: |
+            **/*.ts
+            **/*.mts
+            **/*.cts
+            **/*.tsx
+            **/*.js
+            **/*.mjs
+            **/*.cjs
+            **/*.jsx
+            **/*.vue
+            **/*.json
+            **/*.jsonc
+            **/*.json5
+            **/*.yml
+            **/*.yaml
+            **/*.toml
+            **/*.css
+            **/*.scss
+            **/*.html
+            **/.editorconfig
+            **/.gitignore
+            .node-version
+            .npmrc
+
+      - name: "Changes: docs build"
+        id: docs
+        uses: uxfront-com/.github/.github/actions/changes@3e78f1f7d85d696f051a5deb47aa0438f6c7fe6e # main
+        with:
+          paths: |
+            apps/docs/**
+            src/**
+            package.json
+            tsconfig.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .node-version
+            .npmrc
+            .github/workflows/ci.yml
+
   # Every change to the published package needs a changeset, so nothing reaches
   # npm without a version bump and a changelog line. `pnpm changeset --empty`
   # covers a change that ships but has no consumer-visible effect.
@@ -53,6 +146,8 @@ jobs:
   # leg sets node-version.
   test:
     name: node ${{ matrix.name }}
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.cli != 'false') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -87,6 +182,8 @@ jobs:
   # into an annotation on the PR.
   lint:
     name: Lint and format
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.lint != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,58 +208,46 @@ jobs:
   # point or add mandatory peer dependencies and still collect a full set of
   # green ticks (UXF-281).
   #
-  # The job ALWAYS runs and filters inside itself, rather than filtering the
-  # workflow with `on.pull_request.paths`. A workflow skipped by a path filter
-  # never reports its checks, so as a required check it would leave every
-  # unrelated pull request pending forever. Here the check always reports, and
-  # pull requests that do not touch the docs pay only the checkout.
+  # The job ALWAYS runs on a pull request and gates its steps on the `docs`
+  # output of `changes`, rather than filtering the workflow with
+  # `on.pull_request.paths`. A workflow skipped by a path filter never reports
+  # its checks, so as a required check it would leave every unrelated pull
+  # request pending forever. Here the check always reports, and pull requests
+  # that do not touch the docs pay only the checkout.
   docs:
     name: docs build
+    needs: changes
     runs-on: ubuntu-latest
-    # Pull requests only. The change filter below needs a base branch to diff
-    # against, which a push event does not carry.
-    if: github.event_name == 'pull_request'
+    # Pull requests only, as before selective CI.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    env:
+      # `true` unless `changes` ran and found nothing the docs read.
+      BUILD: ${{ needs.changes.result != 'success' || needs.changes.outputs.docs != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history: the change filter below needs the merge base.
+          # Full history: each page's date comes from `git log`
+          # (apps/docs/modules/git-dates.ts).
           fetch-depth: 0
-
-      - name: Detect changes affecting apps/docs
-        id: filter
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
-          echo "$changed"
-          # pnpm-workspace.yaml carries the version catalog, so a dependency bump
-          # can change what apps/docs builds without touching apps/docs itself.
-          # ci.yml is listed so changes to this gate test themselves.
-          if printf '%s\n' "$changed" | grep -qE '^(apps/docs/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.github/workflows/ci\.yml$)'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No apps/docs changes — skipping the docs build."
-          fi
 
       # .node-version names the Node line the docs image ships on (the
       # `node:<line>-slim` images in apps/docs/Dockerfile), so keep the two in step.
       # The install's `--frozen-lockfile` is half the gate: it fails when a
       # dependency bump in apps/docs/package.json never made it into pnpm-lock.yaml.
       - name: Setup
-        if: steps.filter.outputs.changed == 'true'
+        if: env.BUILD == 'true'
         uses: uxfront-com/.github/.github/actions/setup@35f7cdaf9b3c62c04b411c6c454c6f75ae43e54b # main
         with:
           filter: "@uxfront/docs"
 
       - name: Test
-        if: steps.filter.outputs.changed == 'true'
+        if: env.BUILD == 'true'
         run: pnpm --filter @uxfront/docs run test
 
       # NODE_OPTIONS mirrors apps/docs/Dockerfile: the prerenderer needs more
       # heap than node's default.
       - name: Build
-        if: steps.filter.outputs.changed == 'true'
+        if: env.BUILD == 'true'
         env:
           NODE_OPTIONS: --max-old-space-size=4096
           NUXT_TELEMETRY_DISABLED: "1"
@@ -174,7 +259,7 @@ jobs:
       # it finds in .output/public, so `/` would come out as the server build's
       # page, noindex and pointing at its own chunks.
       - name: Build the static site
-        if: steps.filter.outputs.changed == 'true'
+        if: env.BUILD == 'true'
         env:
           WORKERS_CI: "1"
           NODE_OPTIONS: --max-old-space-size=4096
@@ -188,7 +273,7 @@ jobs:
       # "Search and AI search"). It reads dist/ only and fails fast, naming the
       # page and the rule.
       - name: Check SEO
-        if: steps.filter.outputs.changed == 'true'
+        if: env.BUILD == 'true'
         run: pnpm --filter @uxfront/docs check:seo
 
       # `nuxt typecheck` is deliberately NOT in this gate. On 5925b6e it reports
@@ -197,3 +282,25 @@ jobs:
       # A check that is red on arrival teaches reviewers to ignore red, which is
       # the failure this gate exists to remove. Add it here once
       # `pnpm --filter @uxfront/docs run typecheck` exits 0 on main.
+
+  # The one check to require in a ruleset. A skipped matrix job reports once,
+  # under its unexpanded name `node ${{ matrix.name }}`, so a required
+  # `node 22 (floor)` would wait forever on a change that skips `test`. This job
+  # always runs, and fails when any job it needs failed or was cancelled.
+  ci-success:
+    name: CI Success
+    needs: [changes, changeset, test, lint, docs]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "* | *" cancelled "*)
+              echo "::error::A job this run needs failed or was cancelled."
+              exit 1
+              ;;
+          esac
