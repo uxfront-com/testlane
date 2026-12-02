@@ -27,7 +27,9 @@ These stay with CI:
 
 - **`Changeset present`** diffs the PR against its base: a change to `src/`, `bin/`, `package.json`, `tsconfig.build.json`, `README.md` or `DESIGN.md` needs a file in `.changeset/`. Check it by hand with `git diff --name-only origin/<base>...HEAD`.
 - **`node 22 (floor)`** runs the typecheck, build and tests on Node 22, while your machine runs the line in `.node-version`, 24.
-- **`docs build`** builds the docs only when `apps/docs/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` or `.github/workflows/ci.yml` changed. The gate always runs that half.
+- **`Detect changes`** decides, with the shared changes action from `uxfront-com/.github` and the path lists in `ci.yml`, whether the `node …` legs, `Lint and format` and `docs build` run. A change that touches none of a job's paths, like a Markdown-only PR or the Version Packages PR and its merge, skips that job.
+- **`docs build`** builds the docs only when `apps/docs/`, `src/`, `package.json`, `tsconfig.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.node-version` or `.github/workflows/ci.yml` changed. The gate always runs that half.
+- **`CI Success`** gathers every job's result, and fails when one failed or was cancelled. It's the check to require, since a skipped `node …` leg reports under its unexpanded name.
 - **`Workers Builds: testlane`**, from Cloudflare, builds and deploys a preview of every pushed branch.
 - **Lighthouse** runs nightly (`.github/workflows/lighthouse.yml`). `pnpm --filter @uxfront/docs lighthouse` runs it on the static build, with Google Chrome.
 
