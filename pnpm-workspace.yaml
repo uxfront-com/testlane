@@ -18,13 +18,8 @@ allowBuilds:
 # package.json), rejects a version published less than 24 hours ago. List the
 # exact fresh version here, and drop the entry once it is older than a day.
 minimumReleaseAgeExclude:
-  - "@uxfront/layer-docs@0.12.0"
-  - "@uxfront/layer-ui@0.2.3"
-  - "@uxfront/oxlint-config@0.2.0"
-  - "@uxfront/scene@0.8.1"
-  - "@uxfront/site-checks@0.1.2"
-  - "@uxfront/typescript-config@0.2.2"
-  - "@uxfront/ui@0.10.3"
+  - "@uxfront/layer-app@0.1.1"
+  - "@uxfront/ui@0.10.4"
 
 catalog:
   "@types/node": ^22.19.0
@@ -46,9 +41,9 @@ catalogs:
     vue-tsc: ^3.3.5
   # The uxfront homepage and docs kit.
   uxfront:
-    "@uxfront/layer-docs": ^0.12.0
+    "@uxfront/layer-docs": ^0.13.0
     "@uxfront/layer-ui": ^0.2.3
     "@uxfront/scene": ^0.8.1
     # Exact: the SEO check's rules and the Lighthouse thresholds change only on purpose.
     "@uxfront/site-checks": 0.1.2
-    "@uxfront/ui": ^0.10.3
+    "@uxfront/ui": ^0.10.4
