@@ -40,7 +40,7 @@ catalogs:
     vue-tsc: ^3.3.5
   # The uxfront homepage and docs kit.
   uxfront:
-    "@uxfront/layer-docs": ^0.13.0
+    "@uxfront/layer-docs": ^0.14.0
     "@uxfront/layer-ui": ^0.2.3
     "@uxfront/scene": ^0.8.1
     # Exact: the SEO check's rules and the Lighthouse thresholds change only on purpose.
